@@ -64,7 +64,7 @@ struct Region {
 	int (*mmio)(uintptr, void *, int, int);
 };
 
-extern Region *mmap;
+extern Region *p9_mmap;
 
 #define BDF(b,d,f) ((b)<<16&0xff0000|(d)<<11&0xf800|(f)<<8&0x700)
 

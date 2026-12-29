@@ -15,6 +15,7 @@ void vmerror(char *, ...);
 #pragma varargck argpos vmerror 1
 #define vmdebug if(!debug) {} else vmerror
 int ctl(char *, ...);
+int ctl_irq(int n);
 void registermmio(uvlong, uvlong, uvlong (*)(int, uvlong, uvlong));
 void irqline(int, int);
 void irqack(int);

@@ -3,16 +3,20 @@
 #include <thread.h>
 #include "dat.h"
 #include "fns.h"
+#include <stdlib.h>
+#include <assert.h>
 
 PCIDev *pcidevs;
 PCIBar membars, iobars;
+
+#define emalloc(x) malloc(x)
 
 PCIDev *
 mkpcidev(u32int bdf, u32int viddid, u32int clrev, int needirq)
 {
 	PCIDev *d;
 	int n;
-	
+
 	d = emalloc(sizeof(PCIDev));
 	d->bdf = bdf;
 	d->viddid = viddid;
@@ -33,7 +37,7 @@ u32int
 allocbdf(void)
 {
 	static int dev = 1;
-	
+
 	return BDF(0, dev++, 0);
 }
 
@@ -105,7 +109,7 @@ pciirqupdate(void)
 {
 	PCIDev *d;
 	int irqs, act, i;
-	
+
 	irqs = 0;
 	act = 0;
 	for(d = pcidevs; d != nil; d = d->next){
@@ -132,7 +136,7 @@ mkpcicap(PCIDev *d, u8int length, u32int (*readf)(PCICap *, u8int), void (*write
 	c->read = readf;
 	c->write = writef;
 	c->length = length;
-	
+
 	c->addr = d->capalloc;
 	d->capalloc += length;
 	for(p = &d->cap; *p != nil; p = &(*p)->next)
@@ -156,7 +160,7 @@ static PCICap *
 findpcicap(PCIDev *d, u8int addr)
 {
 	PCICap *c;
-	
+
 	for(c = d->cap; c != nil; c = c->next)
 		if((uint)(addr - c->addr) < c->length)
 			return c;
@@ -204,7 +208,7 @@ pciwrite(PCIDev *d, int addr, u32int val, u32int mask)
 {
 	int n;
 	PCICap *c;
-	
+
 	switch(addr){
 	case 0x04:
 		d->ctrl = (d->ctrl & ~mask | val & mask) & 0x21f;
@@ -278,7 +282,7 @@ pcibusmap(void)
 	PCIBar *b;
 	int irq;
 	int i;
-	
+
 	iop = 0x1000;
 	irqs = 1<<5|1<<7|1<<9|1<<10|1<<11;
 	uirqs = 0;

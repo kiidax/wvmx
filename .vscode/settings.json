@@ -1,0 +1,9 @@
+{
+	"editor.insertSpaces": false,
+	"editor.tabSize": 4,
+	"editor.detectIndentation": false,
+	"editor.formatOnSave": false,
+	"editor.formatOnType": false,
+	"editor.formatOnPaste": false,
+	"C_Cpp.default.compilerPath": "C:/msys64/mingw64/bin/gcc.exe",
+}

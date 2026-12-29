@@ -7,6 +7,14 @@
 #include "fns.h"
 #include "x86.h"
 
+#include <string.h>
+#include <stdarg.h>
+#include <fcntl.h>
+#include <assert.h>
+#include <stdlib.h>
+#include <stdio.h>
+#include <unistd.h>
+
 static uchar hdr[8192];
 static int fd;
 
@@ -30,7 +38,7 @@ pack(void *v, char *fmt, ...)
 {
 	uchar *p;
 	va_list va;
-	
+
 	p = v;
 	va_start(va, fmt);
 	for(; *fmt != 0; fmt++)
@@ -52,7 +60,7 @@ putmmap(uchar *p0)
 	uchar *p;
 	Region *r;
 	int t;
-	
+
 	p = p0;
 	for(r = mmap; r != nil; r = r->next){
 		t = biostype(r);
@@ -68,7 +76,7 @@ putcmdline(uchar *p0)
 {
 	int i;
 	char *p, *e;
-	
+
 	if(cmdlinen == 0) return 0;
 	p = (char*)p0;
 	e = gend(p0);
@@ -94,7 +102,7 @@ putmods(uchar *p0)
 	for(i = 0; i < bootmodn; i++){
 		q = gptr(-(-gpa(q) & -BY2PG), 1);
 		if(q == nil) sysfatal("out of guest memory");
-		fd = open(bootmod[i], OREAD);
+		fd = open(bootmod[i], O_RDONLY);
 		if(fd == -1) sysfatal("module open: %r");
 		p[0] = gpa(q);
 		rc = readn(fd, q, gavail(q));
@@ -159,7 +167,7 @@ trymultiboot(void)
 	p[0] = 1<<0;
 	p[1] = gavail(gptr(0, 0)) >> 10;
 	if(p[1] > 640) p[1] = 640;
-	p[2] = gavail(gptr(1048576, 0)) >> 10;	
+	p[2] = gavail(gptr(1048576, 0)) >> 10;
 	modp = gptr(bssend + 128, 1);
 	if(modp == nil) sysfatal("out of guest memory");
 	len = putmmap(modp);
@@ -209,6 +217,11 @@ trymultiboot(void)
 	rset(RPC, entry);
 	rset(RAX, 0x2badb002);
 	rset(RBX, bssend);
+	printf("#### multiboot %#x %#x\n", entry, bssend);
+	extern u32int entry_addr;
+	extern u32int bi_addr;
+	entry_addr = entry;
+	bi_addr = bssend;
 	return 1;
 }
 
@@ -380,7 +393,7 @@ elfheaders(void)
 		elfsheader(&sh[i], buf, buf + eh.shentsize);
 	}
 	free(buf);
-	
+
 	if(eh.shstrndx != 0 && eh.shstrndx < eh.shnum){
 		s = &sh[eh.shstrndx];
 		if(s->type != SHT_STRTAB)
@@ -392,7 +405,7 @@ elfheaders(void)
 				sh[i].name = (char *) &buf[sh[i].iname];
 		}
 	}
-	
+
 	return 1;
 }
 
@@ -443,11 +456,11 @@ elfsymbols(void)
 	char *str;
 	uchar *buf, *p;
 	int i;
-	
+
 	sy = nil;
 	st = nil;
 	for(s = sh; s < sh + eh.shnum; s++){
-		if(s->type == SHT_SYMTAB && s->name != nil && strcmp(s->name, ".symtab") == 0) 
+		if(s->type == SHT_SYMTAB && s->name != nil && strcmp(s->name, ".symtab") == 0)
 			sy = s;
 		if(s->type == SHT_STRTAB && s->name != nil && strcmp(s->name, ".strtab") == 0)
 			st = s;
@@ -476,7 +489,7 @@ static ELFSymbol *
 elfsym(char *n)
 {
 	ELFSymbol *s;
-	
+
 	for(s = sym; s < sym + nsym; s++)
 		if(s->name != nil && strcmp(s->name, n) == 0)
 			return s;
@@ -523,7 +536,7 @@ obsdelfload(void)
 	int saddr;
 	ELFSHeader *s;
 	uintptr off;
-	
+
 	saddr = elf64 ? 8 : 4;
 	elfmax = -(-elfmax & -saddr);
 	v = gptr(elfmax, eh.ehsize);
@@ -532,7 +545,7 @@ space:		sysfatal("out of space for kernel");
 	epreadn(v, eh.ehsize, 0, "obsdelfload");
 	elfmax += -(-eh.ehsize & -saddr);
 	hdrfix = (uchar*)v + (elf64 ? 0x20 : 0x1c);
-	
+
 	shentsize = 40 + 24*elf64;
 	v = gptr(elfmax, shentsize * eh.shnum);
 	if(v == nil) goto space;
@@ -576,7 +589,7 @@ obsdend(void)
 	obsdarglen += obsdarg - obsdarg0;
 	PUT32(obsdargnext, 0, gpa(obsdarg0));
 	obsdargnext = obsdarg0 + 8;
-	obsdarg0 = nil;	
+	obsdarg0 = nil;
 }
 
 static void
@@ -633,7 +646,7 @@ obsdcmdline(int argc, char **argv)
 	char *p;
 	char *q, *r;
 	int howto;
-	
+
 	howto = 0;
 	while(argc-- > 0){
 		p = *argv++;
@@ -699,7 +712,7 @@ obsdload(void)
 	int sp;
 	int howto;
 	uchar *v;
-	
+
 	obsdelfload();
 	sp = 0xfffc;
 	sp -= 36;
@@ -752,8 +765,8 @@ linuxbootmod(char *fn, void *zp, u32int kend)
 	vlong sz;
 	void *v;
 	int rc;
-	
-	fd = open(fn, OREAD);
+
+	fd = open(fn, O_RDONLY);
 	if(fd < 0) sysfatal("linux: initrd: open: %r");
 	sz = seek(fd, 0, 2);
 	if(sz < 0) sysfatal("linux: initrd: seek: %r");
@@ -781,11 +794,11 @@ linuxscreeninfo(void *zp)
 	extern uintptr fbaddr, fbsz;
 	uintptr extmem;
 	int i, p, s;
-	
+
 	extmem = gavail(gptr(1<<20, 0)) >> 10;
 	if(extmem >= 65535) extmem = 65535;
 	PUT16(zp, 0x02, extmem);
-	
+
 	if(curmode == nil) return;
 	if(curmode == &textmode){
 		PUT8(zp, 0x06, 3); /* mode 3 */
@@ -820,7 +833,7 @@ static void
 linuxgdt(void *v)
 {
 	u32int base;
-	
+
 	base = gpa(v);
 	rset("gdtrbase", base);
 	v = pack(v, "vvvv", 0, 0,
@@ -841,7 +854,7 @@ linuxe820(uchar *zp)
 	uchar *v;
 	int t;
 	int n;
-	
+
 	v = zp + 0x2d0;
 	n = 1;
 	for(r = mmap; r != nil; r = r->next){
@@ -862,7 +875,7 @@ trylinux(void)
 	uchar *zp;
 	void *v;
 	u32int ncmdline, cmdlinemax, syssize, setupsects;
-	
+
 	seek(fd, 0, 0);
 	if(readn(fd, buf, sizeof(buf)) < 1024) return 0;
 	if(GET16(buf, 0x1FE) != 0xAA55 || GET32(buf, 0x202) != 0x53726448) return 0;
@@ -885,11 +898,11 @@ trylinux(void)
 	if(setupsects == 0) setupsects = 4;
 	syssize = GET32(zp, 0x1F4);
 	cmdlinemax = GET32(zp, 0x238);
-	
+
 	v = gptr(1<<20, syssize << 4);
 	if(v == nil) sysfatal("linux: not enough room for kernel");
 	epreadn(v, syssize << 4, (setupsects + 1) * 512, "trylinux");
-	
+
 	v = gptr(0x20000, 1);
 	if(v == nil) sysfatal("linux: gptr for cmdline failed");
 	ncmdline = putcmdline(v);
@@ -898,7 +911,7 @@ trylinux(void)
 	else
 		if(ncmdline - 1 > cmdlinemax) sysfatal("linux: cmdline too long (%d > %d)", ncmdline, cmdlinemax);
 	PUT32(zp, 0x228, 0x20000);
-	
+
 	switch(bootmodn){
 	case 0: break;
 	default:
@@ -907,14 +920,14 @@ trylinux(void)
 	case 1:
 		linuxbootmod(*bootmod, zp, (1<<20) + (syssize << 4));
 	}
-	
+
 	linuxscreeninfo(zp);
 	v = gptr(0x3000, 256);
 	if(v == nil) sysfatal("linux: gptr for gdt failed");
 	linuxgdt(v);
-	
+
 	linuxe820(zp);
-	
+
 	PUT16(zp, 0x1FA, 0xffff);
 	PUT8(zp, 0x210, 0xFF); /* bootloader ID */
 	PUT8(zp, 0x211, loadflags | 0x80); /* kernel can use heap */
@@ -931,7 +944,7 @@ trylinux(void)
 void
 loadkernel(char *fn)
 {
-	fd = open(fn, OREAD);
+	fd = open(fn, O_RDONLY);
 	if(fd < 0) sysfatal("open: %r");
 	if(readn(fd, hdr, sizeof(hdr)) <= 0)
 		sysfatal("readn: %r");

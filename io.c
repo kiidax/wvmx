@@ -1,14 +1,11 @@
 #include <u.h>
 #include <libc.h>
 #include <thread.h>
-#include <draw.h>
-#include <cursor.h>
-#include <mouse.h>
 #include "dat.h"
 #include "fns.h"
 
 uchar cmos[0x30] = {
-	[1] 0xff, [3] 0xff, [5] 0xff, 
+	[1] 0xff, [3] 0xff, [5] 0xff,
 	[0xa] 0x26,
 	[0xb] 1<<1,
 	[0xd] 1<<7, /* cmos valid */
@@ -29,7 +26,7 @@ void
 rtcadvance(void)
 {
 	vlong t;
-	
+
 	if(rtcnext != -1){
 		t = nanosec();
 		if(t >= rtcnext){
@@ -38,7 +35,7 @@ rtcadvance(void)
 		}else
 			settimer(rtcnext);
 	}
-	irqline(8, (cmos[0xc] & cmos[0xb] & 0x70) != 0); 
+	irqline(8, (cmos[0xc] & cmos[0xb] & 0x70) != 0);
 }
 
 static void
@@ -71,8 +68,9 @@ rtcio(int isin, u16int port, u32int val, int sz, void *)
 
 	static int cmosinit;
 	int i, s;
-	Tm *tm;
-	
+	time_t t;
+	struct tm *tm;
+
 	if(cmosinit == 0){
 		basemem = gavail(gptr(0, 0)) >> 10;
 		if(basemem > 640) basemem = 640;
@@ -107,21 +105,22 @@ rtcio(int isin, u16int port, u32int val, int sz, void *)
 		}
 	case 0x10070: return addr;
 	case 0x10071:
-		tm = gmtime(time(nil));
+		time(&t);
+		tm = gmtime(&t);
 		switch(addr){
-		case 0x00: return bcd(cmos[0xb], tm->sec);
-		case 0x02: return bcd(cmos[0xb], tm->min);
-		case 0x04: return bcd(cmos[0xb], tm->hour);
-		case 0x06: return bcd(cmos[0xb], tm->wday + 1);
-		case 0x07: return bcd(cmos[0xb], tm->mday);
-		case 0x08: return bcd(cmos[0xb], tm->mon + 1);
-		case 0x09: return bcd(cmos[0xb], tm->year % 100);
+		case 0x00: return bcd(cmos[0xb], tm->tm_sec);
+		case 0x02: return bcd(cmos[0xb], tm->tm_min);
+		case 0x04: return bcd(cmos[0xb], tm->tm_hour);
+		case 0x06: return bcd(cmos[0xb], tm->tm_wday + 1);
+		case 0x07: return bcd(cmos[0xb], tm->tm_mday);
+		case 0x08: return bcd(cmos[0xb], tm->tm_mon + 1);
+		case 0x09: return bcd(cmos[0xb], tm->tm_year % 100);
 		case 0x0c:
 			i = cmos[0xc] | ((cmos[0xc] & cmos[0xb] & 0x70) != 0) << 7;
 			cmos[0xc] = 0;
 			rtcset();
 			return i;
-		case 0x32: return bcd(cmos[0xb], tm->year / 100 + 19);
+		case 0x32: return bcd(cmos[0xb], tm->tm_year / 100 + 19);
 		default:
 			if(addr < nelem(cmos))
 				return cmos[addr];
@@ -167,7 +166,7 @@ static u8int
 piccheck(Pic *p, u8int *n)
 {
 	u8int s;
-	
+
 	s = p->isr;
 	if((p->flags & MASKMODE) != 0 && p->imr != 0)
 		s = 0;
@@ -188,7 +187,7 @@ static void
 picupdate(Pic *p)
 {
 	u8int m, n;
-	
+
 	if(p->init != 4) return;
 	m = piccheck(p, &n);
 	if(p == &pic[1])
@@ -200,13 +199,13 @@ picupdate(Pic *p)
 		}else
 			n |= p->base;
 		if(m != 0 && irqactive != n){
-			if(ctl("irq %d", n) < 0)
+			if(ctl_irq(n) < 0)
 				sysfatal("ctl: %r");
 			if(state == VMHALT)
 				state = VMRUNNING;
 			irqactive = n;
 		}else if(m == 0 && irqactive >= 0){
-			if(ctl("irq") < 0)
+			if(ctl_irq(-1) < 0)
 				sysfatal("ctl: %r");
 			irqactive = -1;
 		}
@@ -218,7 +217,7 @@ irqline(int n, int s)
 {
 	Pic *p;
 	u8int ol, m;
-	
+
 	assert(n >= 0 && n <= 15);
 	p = &pic[n / 8];
 	n %= 8;
@@ -244,7 +243,7 @@ irqack(int n)
 {
 	Pic *p;
 	extern int nextexit;
-	
+
 	irqactive = -1;
 	if((n & ~7) == pic[0].base)
 		p = &pic[0];
@@ -275,7 +274,7 @@ picio(int isin, u16int port, u32int val, int sz, void *)
 {
 	Pic *p;
 	u8int m, b;
-	
+
 	p = &pic[(port & 0x80) != 0];
 	val = (u8int)val;
 	switch(isin << 16 | port){
@@ -340,7 +339,7 @@ picio(int isin, u16int port, u32int val, int sz, void *)
 				else
 					p->flags &= ~READSR;
 			picupdate(p);
-			
+
 		}
 		return 0;
 	case 0x21:
@@ -367,7 +366,7 @@ picio(int isin, u16int port, u32int val, int sz, void *)
 		case 0:
 		case 4:
 			p->imr = val;
-			picupdate(p); 
+			picupdate(p);
 			return 0;
 		}
 		break;
@@ -417,7 +416,7 @@ struct PITChannel {
 	u8int output;
 };
 PITChannel pit[3] = {
-	[0] { .state 1 },
+	[0] { .state = 1 },
 };
 u8int port61;
 enum { PERIOD = 838 };
@@ -521,7 +520,7 @@ static void
 pitsetreload(int n, int hi, u8int v)
 {
 	PITChannel *p;
-	
+
 	p = &pit[n];
 	if(hi)
 		p->reload = p->reload >> 8 | v << 8;
@@ -550,7 +549,7 @@ pitsetreload(int n, int hi, u8int v)
 	default:
 		vmerror("PIT reload in mode %d not implemented", p->mode);
 		break;
-	}	
+	}
 }
 
 static u32int
@@ -644,43 +643,11 @@ struct I8042 {
 	int cmd;
 	u16int buf; /* |0x100 == kbd, |0x200 == mouse, |0x400 == cmd */
 } i8042 = {
-	.cfg 0x74,
-	.stat 0x10,
-	.oport 0x01,
-	.cmd -1,
+	.cfg = 0x74,
+	.stat = 0x10,
+	.oport = 0x01,
+	.cmd = -1,
 };
-Channel *kbdch, *mousech;
-u8int mouseactive;
-typedef struct PCKeyb PCKeyb;
-struct PCKeyb {
-	u8int buf[64];
-	u8int bufr, bufw;
-	u8int actcmd;
-	u8int quiet;
-} kbd;
-typedef struct PCMouse PCMouse;
-struct PCMouse {
-	Mouse;
-	u8int gotmouse;
-	enum {
-		MOUSERESET,
-		MOUSESTREAM,
-		MOUSEREMOTE,
-		MOUSEREP = 0x10,
-		MOUSEWRAP = 0x20,
-	} state;
-	u8int buf[64];
-	u8int bufr, bufw;
-	u8int actcmd, id;
-	u8int scaling21, res;
-	u8int ratepp, ratep, rate;
-	int scroll;
-} mouse = {
-	.res = 2,
-	.rate = 100
-};
-#define keyputc(c) kbd.buf[kbd.bufw++ & 63] = (c)
-#define mouseputc(c) mouse.buf[mouse.bufw++ & 63] = (c)
 
 static void
 i8042putbuf(u16int val)
@@ -700,189 +667,9 @@ i8042putbuf(u16int val)
 		irqline(12, 0);
 		i8042.oport &= ~0x30;
 		i8042.stat &= ~1;
-		i8042kick(nil);
+		//i8042kick(nil);
 	}else
 		i8042.stat |= 1;
-}
-
-static void
-kbdcmd(u8int val)
-{
-	switch(kbd.actcmd){
-	case 0xf0: /* set scancode set */
-		keyputc(0xfa);
-		if(val == 0) keyputc(1);
-		kbd.actcmd = 0;
-		break;
-	case 0xed: /* set leds */
-		keyputc(0xfa);
-		kbd.actcmd = 0;
-		break;
-	default:
-		switch(val){
-		case 0xed: case 0xf0: kbd.actcmd = val; keyputc(0xfa); break;
-
-		case 0xff: keyputc(0xfa); keyputc(0xaa); break; /* reset */
-		case 0xf5: kbd.quiet = 1; keyputc(0xfa); break; /* disable scanning */
-		case 0xf4: kbd.quiet = 0; keyputc(0xfa); break; /* enable scanning */
-		case 0xf2: keyputc(0xfa); keyputc(0xab); keyputc(0x41); break; /* keyboard id */
-		case 0xee: keyputc(0xee); break; /* echo */
-		default:
-			vmdebug("unknown kbd command %#ux", val);
-			keyputc(0xfe);
-		}
-	}
-	i8042kick(nil);
-}
-
-static void
-updatemouse(void)
-{
-	Mouse m;
-	
-	while(nbrecv(mousech, &m) > 0){
-		mouse.xy = addpt(mouse.xy, m.xy);
-		mouse.buttons = m.buttons;
-		if(m.buttons & 24)
-			mouse.scroll += (m.buttons>>2 & 6) - 3;
-		mouse.gotmouse = 1;
-	}
-}
-
-static void
-clearmouse(void)
-{
-	updatemouse();
-	mouse.xy = Pt(0, 0);
-	mouse.scroll = 0;
-	mouse.gotmouse = 0;
-}
-
-static void
-mousepacket(int force)
-{
-	int dx, dy, dz;
-	u8int b0;
-
-	updatemouse();
-	if(!mouse.gotmouse && !force)
-		return;
-	dx = mouse.xy.x;
-	dy = -mouse.xy.y;
-	dz = MIN(7, MAX(-8, mouse.scroll));
-	b0 = 8;
-	if((ulong)(dx + 256) > 511) dx = dx >> 31 ^ 0xff;
-	if((ulong)(dy + 256) > 511) dy = dy >> 31 ^ 0xff;
-	b0 |= dx >> 5 & 0x10 | dy >> 4 & 0x20;
-	b0 |= (mouse.buttons * 0x111 & 0x421) % 7;
-	mouseputc(b0);
-	mouseputc((u8int)dx);
-	mouseputc((u8int)dy);
-	if(mouse.id == 3)
-		mouseputc((u8int)dz);
-	mouse.xy.x -= dx;
-	mouse.xy.y += dy;
-	mouse.scroll -= dz;
-	mouse.gotmouse = mouse.xy.x != 0 || mouse.xy.y != 0 || mouse.scroll != 0;
-}
-
-static void
-mousedefaults(void)
-{
-	clearmouse();
-	mouse.res = 2;
-	mouse.rate = 100;
-}
-
-static void
-mousecmd(u8int val)
-{
-	if((mouse.state & MOUSEWRAP) != 0 && val != 0xec && val != 0xff){
-		mouseputc(val);
-		i8042kick(nil);
-		return;
-	}
-	switch(mouse.actcmd){
-	case 0xe8: /* set resolution */
-		mouse.res = val;
-		mouseputc(0xfa);
-		mouse.actcmd = 0;
-		break;
-	case 0xf3: /* set sampling rate */
-		mouse.ratepp = mouse.ratep;
-		mouse.ratep = mouse.rate;
-		mouse.rate = val;
-		if(mouse.ratepp == 200 && mouse.ratep == 100 && mouse.rate == 80)
-			mouse.id = 3; /* magic sequence for IntelliMouse */
-		mouseputc(0xfa);
-		mouse.actcmd = 0;
-		break;
-	default:
-		switch(val){
-		case 0xf3: case 0xe8: mouseputc(0xfa); mouse.actcmd = val; break;
-		case 0xff: mouseputc(0xfa); mousedefaults(); mouse.state = MOUSERESET; break; /* reset */
-		case 0xf6: mouseputc(0xfa); mousedefaults(); mouse.state = mouse.state & ~0xf | MOUSESTREAM; break; /* set defaults */
-		case 0xf5: mouseputc(0xfa); clearmouse(); if((mouse.state&0xf) == MOUSESTREAM) mouse.state &= ~MOUSEREP; break; /* disable reporting */
-		case 0xf4: mouseputc(0xfa); clearmouse(); if((mouse.state&0xf) == MOUSESTREAM) mouse.state |= MOUSEREP; break; /* enable reporting */
-		case 0xf2: mouseputc(0xfa); mouseputc(mouse.id); clearmouse(); break; /* report device id */
-		case 0xf0: mouseputc(0xfa); clearmouse(); mouse.state = mouse.state & ~0xf | MOUSEREMOTE; break; /* set remote mode */
-		case 0xee: mouseputc(0xfa); clearmouse(); mouse.state |= MOUSEWRAP; break; /* set wrap mode */
-		case 0xec: mouseputc(0xfa); clearmouse(); mouse.state &= ~MOUSEWRAP; break; /* reset wrap mode */
-		case 0xeb: mouseputc(0xfa); mousepacket(1); break; /* read data */
-		case 0xea: mouseputc(0xfa); clearmouse(); mouse.state = mouse.state & ~0xf | MOUSESTREAM; break; /* set stream mode */
-		case 0xe9: /* status request */
-			mouseputc(0xfa);
-			mouseputc(((mouse.state & 0xf) == MOUSEREMOTE) << 6 | ((mouse.state & MOUSEREP) != 0) << 5 | mouse.scaling21 << 4 | (mouse.buttons * 0x111 & 0x142) % 7);
-			mouseputc(mouse.res);
-			mouseputc(mouse.rate);
-			break;
-		case 0xe7: mouseputc(0xfa); mouse.scaling21 = 1; break; /* set 2:1 scaling */
-		case 0xe6: mouseputc(0xfa); mouse.scaling21 = 0; break; /* set 1:1 scaling */
-		
-		case 0x88: case 0x00: case 0x0a: /* sentelic & cypress */
-		case 0xe1: /* trackpoint */
-			mouseputc(0xfe);
-			break;
-
-		default: vmerror("unknown mouse command %#ux", val); mouseputc(0xfe);
-		}
-	}
-	i8042kick(nil);
-}
-
-static void
-mousekick(void)
-{	
-	switch(mouse.state){
-	case MOUSERESET:
-		mouseputc(0xaa);
-		mouseputc(0);
-		mouse.state = MOUSESTREAM;
-		break;
-	case MOUSESTREAM | MOUSEREP:
-		if(mouse.actcmd == 0)
-			mousepacket(0);
-		break;
-	}
-}
-
-
-void
-i8042kick(void *)
-{
-	ulong ch;
-	
-	if((i8042.cfg & 0x10) == 0 && i8042.buf == 0)
-		if(kbd.bufr != kbd.bufw)
-			i8042putbuf(0x100 | kbd.buf[kbd.bufr++ & 63]);
-		else if(!kbd.quiet && nbrecv(kbdch, &ch) > 0)
-			i8042putbuf(0x100 | (u8int)ch);
-	if((i8042.cfg & 0x20) == 0 && i8042.buf == 0){
-		if(mouse.bufr == mouse.bufw)
-			mousekick();
-		if(mouse.bufr != mouse.bufw)
-			i8042putbuf(0x200 | mouse.buf[mouse.bufr++ & 63]);
-	}
 }
 
 static u32int
@@ -893,54 +680,13 @@ i8042io(int isin, u16int port, u32int val, int sz, void *)
 	val = (u8int)val;
 	switch(isin << 16 | port){
 	case 0x60:
-		i8042.stat &= ~8;
-		switch(i8042.cmd){
-		case 0x60: i8042.cfg = val; mouseactive = (val & 0x20) == 0; break;
-		case 0xd1:
-			i8042.oport = val;
-			irqline(1, i8042.oport >> 4 & 1);
-			irqline(12, i8042.oport >> 5 & 1);
-			break;
-		case 0xd2: i8042putbuf(0x100 | val); break;
-		case 0xd3: i8042putbuf(0x200 | val); break;
-		case 0xd4: mousecmd(val); break;
-		case -1: kbdcmd(val); break;
-		}
-		i8042.cmd = -1;
 		return 0;
 	case 0x10060:
-		i8042kick(nil);
-		rc = i8042.buf;
-		i8042putbuf(0);
-		return rc;
+		return 0;
 	case 0x64:
-		i8042.stat |= 8;
-		switch(val){
-		case 0x20: i8042putbuf(0x400 | i8042.cfg); return 0;
-		case 0xa1: i8042putbuf(0x4f1); return 0; /* no keyboard password */
-		case 0xa7: i8042.cfg |= 1<<5; mouseactive = 0; return 0;
-		case 0xa8: i8042.cfg &= ~(1<<5); mouseactive = 1; return 0;
-		case 0xa9: i8042putbuf(0x400); return 0; /* test second port */
-		case 0xaa: i8042putbuf(0x455); return 0; /* test controller */
-		case 0xab: i8042putbuf(0x400); return 0; /* test first port */
-		case 0xad: i8042.cfg |= 1<<4; return 0;
-		case 0xae: i8042.cfg &= ~(1<<4); return 0;
-		case 0xd0: i8042putbuf(0x400 | i8042.oport); return 0;
-		case 0x60: case 0xd1: case 0xd2: case 0xd3: case 0xd4:
-			i8042.cmd = val;
-			return 0;
-		case 0xf0: case 0xf2: case 0xf4: case 0xf6: /* pulse reset line */
-		case 0xf8: case 0xfa: case 0xfc: case 0xfe:
-			sysfatal("i8042: system reset");
-		case 0xf1: case 0xf3: case 0xf5: case 0xf7: /* no-op */
-		case 0xf9: case 0xfb: case 0xfd: case 0xff:
-			return 0;
-		}
-		vmerror("unknown i8042 command %#ux", val);
 		return 0;
 	case 0x10064:
-		i8042kick(nil);
-		return i8042.stat | i8042.cfg & 4;
+		return 0;
 	}
 	return iowhine(isin, port, val, sz, "i8042");
 }
@@ -989,7 +735,7 @@ uartio(int isin, u16int port, u32int val, int sz, void *)
 	if((port & 0xff8) == 0x3f8) p = &uart[0];
 	else if((port & 0xff8) == 0x2f8) p = &uart[1];
 	else return 0;
-	
+
 	val = (u8int) val;
 	switch(isin << 4 | port & 7){
 	case 0x00:
@@ -1011,8 +757,10 @@ uartio(int isin, u16int port, u32int val, int sz, void *)
 	case 0x01:
 		if((p->lcr & 1<<7) != 0)
 			p->dlh = val;
-		else
+		else {
 			p->ier = val & 15;
+				vmdebug("ier: %#x", p->ier);
+			}
 		return 0;
 	case 0x02: p->fcr = val; return 0;
 	case 0x03: p->lcr = val; return 0;
@@ -1062,7 +810,7 @@ uartrxproc(void *uv)
 	char buf[128], *p;
 	int rc;
 	int eofctr;
-	
+
 	threadsetname("uart rx");
 	u = uv;
 	eofctr = 0;
@@ -1091,7 +839,7 @@ uarttxproc(void *uv)
 {
 	UART *u;
 	char buf[128], *p;
-	
+
 	threadsetname("uart tx");
 	u = uv;
 	for(;;){
@@ -1099,7 +847,6 @@ uarttxproc(void *uv)
 		recv(u->outch, p);
 		p++;
 		sendnotif((void(*)(void*))uartkick, u);
-		sleep(1);
 		while(sendnotif((void(*)(void*))uartkick, u), p < buf+sizeof(buf) && nbrecv(u->outch, p) > 0)
 			p++;
 		if(write(u->outfd, buf, p - buf) < p - buf)
@@ -1111,7 +858,17 @@ void
 uartinit(int n, char *cfg)
 {
 	char *p, *infn, *outfn;
-	
+
+	if (strcmp(cfg, "stdio") == 0){
+		uart[n].infd = 0;
+		uart[n].inch = chancreate(sizeof(char), 256);
+		proccreate(uartrxproc, &uart[n], 4096);
+		uart[n].outfd = 1;
+		uart[n].outch = chancreate(sizeof(char), 256);
+		proccreate(uarttxproc, &uart[n], 4096);
+		return;
+	}
+
 	p = strchr(cfg, ',');
 	if(p == nil){
 		infn = cfg;
@@ -1122,14 +879,14 @@ uartinit(int n, char *cfg)
 		outfn = p + 1;
 	}
 	if(infn != nil && *infn != 0){
-		uart[n].infd = open(infn, OREAD);
+		uart[n].infd = 0; open(infn, O_RDONLY);
 		if(uart[n].infd < 0)
 			sysfatal("open: %r");
 		uart[n].inch = chancreate(sizeof(char), 256);
 		proccreate(uartrxproc, &uart[n], 4096);
 	}
 	if(outfn != nil && *outfn != 0){
-		uart[n].outfd = open(outfn, OWRITE);
+		uart[n].outfd = 1; open(outfn, O_RDONLY);
 		if(uart[n].outfd < 0)
 			sysfatal("open: %r");
 		uart[n].outch = chancreate(sizeof(char), 256);
@@ -1215,9 +972,9 @@ u32int
 iowhine(int isin, u16int port, u32int val, int sz, void *mod)
 {
 	if(isin)
-		vmdebug("%s%sread from unknown i/o port %#ux ignored (sz=%d, pc=%#ullx)", mod != nil ? mod : "", mod != nil ? ": " : "", port, sz, rget(RPC));
+		vmdebug("%s%sread from unknown i/o port %#x ignored (sz=%d, pc=%#ullx)", mod != nil ? mod : "", mod != nil ? ": " : "", port, sz, rget(RPC));
 	else
-		vmdebug("%s%swrite to unknown i/o port %#ux ignored (val=%#ux, sz=%d, pc=%#ullx)", mod != nil ? mod : "", mod != nil ? ": " : "", port, val, sz, rget(RPC));
+		vmdebug("%s%swrite to unknown i/o port %#x ignored (val=%#ux, sz=%d, pc=%#ullx)", mod != nil ? mod : "", mod != nil ? ": " : "", port, val, sz, rget(RPC));
 	return -1;
 }
 
@@ -1296,7 +1053,7 @@ u32int
 io(int isin, u16int port, u32int val, int sz)
 {
 	int dbg;
-	
+
 	dbg = port < 0x400 && (iodebug[port >> 5] >> (port & 31) & 1) != 0;
 	if(isin){
 		val = io0(isin, port, val, sz);

@@ -6,6 +6,12 @@
 
 #include <ip.h>		/* parseether() */
 #include <libsec.h>	/* genrandom() */
+#include <fcntl.h>
+#include <string.h>
+#include <stdlib.h>
+#include <assert.h>
+#include <unistd.h>
+#include <stdio.h>
 
 typedef struct VIODev VIODev;
 typedef struct VIOQueue VIOQueue;
@@ -16,9 +22,9 @@ typedef struct VIOBlkDev VIOBlkDev;
 enum {
 	BUFCHAIN = 1,
 	BUFWR = 2,
-	
+
 	USEDNOIRQ = 1,
-	
+
 	DRIVEROK = 4, /* devstat */
 };
 
@@ -34,8 +40,8 @@ struct VIOBuf {
 };
 
 struct VIOQueue {
-	QLock;
-	Rendez;
+	QLock l;
+	Rendez r;
 	VIODev *d;
 	u8int (*desc)[16], *avail, *used;
 	u16int size;
@@ -56,7 +62,7 @@ struct VIONetDev {
 		VNETNOMULTI = 8,
 		VNETNOUNI = 16,
 		VNETNOBCAST = 32,
-		
+
 		VNETHEADER = 1<<31,
 	} flags;
 	u64int macbloom, multibloom;
@@ -87,7 +93,7 @@ vioirq_(void *arg)
 {
 	VIODev *d;
 	int val;
-	
+
 	d = ((void**)arg)[0];
 	val = (uintptr)((void**)arg)[1];
 	if(val != 0)
@@ -102,11 +108,11 @@ static void
 vioirq(VIODev *d, int val)
 {
 	void **v;
-	
+
 	assert(d != nil);
 	v = emalloc(sizeof(void*)*2);
 	v[0] = d;
-	v[1] = (void *) val;
+	v[1] = (void *) (uintptr)val;
 	sendnotif(vioirq_, v);
 }
 
@@ -126,15 +132,15 @@ viogetbuf(VIOQueue *q, int wait)
 	u16int gidx;
 	VIOBuf *b, *rb, **bp;
 	void *dp;
-	
-	qlock(q);
+
+	qlock(&q->l);
 waitloop:
 	while((q->d->devstat & DRIVEROK) == 0 || q->desc == nil || (gidx = GET16(q->avail, 2), gidx == q->availidx)){
 		if(!wait){
-			qunlock(q);
+			qunlock(&q->l);
 			return nil;
 		}
-		rsleep(q);
+		rsleep(&q->r);
 	}
 	dp = checkdesc(q, GET16(q->avail, 4 + 2 * (q->availidx % q->size)));
 	rb = nil;
@@ -162,7 +168,7 @@ waitloop:
 	q->availidx++;
 	if(rb == nil) goto waitloop;
 	q->livebuf++;
-	qunlock(q);
+	qunlock(&q->l);
 	return rb;
 }
 
@@ -172,12 +178,12 @@ vioputbuf(VIOBuf *b)
 	VIOBuf *bn;
 	VIOQueue *q;
 	u8int *p;
-	
+
 	if(b == nil) return;
 	q = b->qu;
-	qlock(q);
+	qlock(&q->l);
 	if((q->d->devstat & DRIVEROK) == 0){
-		qunlock(q);
+		qunlock(&q->l);
 		goto end;
 	}
 	if(q->used == nil)
@@ -190,7 +196,7 @@ vioputbuf(VIOBuf *b)
 	}
 	if(--q->livebuf <= 0)
 		rwakeup(&q->livebufrend);
-	qunlock(q);
+	qunlock(&q->l);
 	if(q->avail != nil && (GET16(q->avail, 0) & USEDNOIRQ) == 0)
 		vioirq(q->d, 1);
 end:
@@ -208,7 +214,7 @@ vioqread(VIOBuf *b, void *v, ulong n)
 	u32int p;
 	int rc;
 	ulong m;
-	
+
 	p = b->rptr;
 	c = b;
 	rc = 0;
@@ -238,7 +244,7 @@ vioqwrite(VIOBuf *b, void *v, ulong n)
 	u32int p;
 	int rc;
 	ulong m;
-	
+
 	p = b->wptr;
 	c = b;
 	rc = 0;
@@ -267,7 +273,7 @@ vioqrem(VIOBuf *b, int wr)
 	VIOBuf *c;
 	u32int p;
 	ulong rc;
-	
+
 	p = wr ? b->wptr : b->rptr;
 	for(c = b;; c = c->next){
 		if(c == nil) return 0;
@@ -295,7 +301,7 @@ vioqaddrset(VIOQueue *q, u64int addr)
 	p = gptr(addr, sz);
 	if(p == nil)
 		vmerror("virtio device %#x: attempt to set queue to invalid address %#p", q->d->pci->bdf, (void *) addr);
-	qlock(q);
+	qlock(&q->l);
 	q->addr = addr;
 	if(p == nil){
 		q->desc = nil;
@@ -305,9 +311,9 @@ vioqaddrset(VIOQueue *q, u64int addr)
 		q->desc = p;
 		q->avail = (u8int*)p + 16 * q->size;
 		q->used = (u8int*)p + sz1;
-		rwakeupall(q);
+		rwakeupall(&q->r);
 	}
-	qunlock(q);
+	qunlock(&q->l);
 }
 
 static void
@@ -333,11 +339,11 @@ viodevstatset(VIODev *v, u32int val)
 		v->guestfeat = 0;
 		vioirq(v, 0);
 		for(i = 0; i < v->nqu; i++){
-			qlock(&v->qu[i]);
+			qlock(&v->qu[i].l);
 			while(v->qu[i].livebuf > 0)
 				rsleep(&v->qu[i].livebufrend);
 			vioqreset(&v->qu[i]);
-			qunlock(&v->qu[i]);
+			qunlock(&v->qu[i].l);
 		}
 	}else{
 		for(i = 0; i < v->nqu; i++)
@@ -351,7 +357,7 @@ vioio(int isin, u16int port, u32int val, int sz, void *vp)
 	VIODev *v;
 	int rc;
 	static char whinebuf[32];
-	
+
 	v = vp;
 	switch(isin << 16 | port){
 	case 0x4: v->guestfeat = val; return 0;
@@ -378,7 +384,7 @@ VIODev *
 mkviodev(u16int devid, u32int pciclass, u32int subid, int queues)
 {
 	VIODev *d;
-	
+
 	d = emalloc(sizeof(VIODev));
 	d->pci = mkpcidev(allocbdf(), devid << 16 | 0x1AF4, pciclass << 8, 1);
 	d->pci->subid = subid << 16;
@@ -391,9 +397,9 @@ mkviodev(u16int devid, u32int pciclass, u32int subid, int queues)
 static void
 viowakeup(VIOQueue *q)
 {
-	qlock(q);
-	rwakeupall(q);
-	qunlock(q);
+	qlock(&q->l);
+	rwakeupall(&q->r);
+	qunlock(&q->l);
 }
 
 VIOQueue *
@@ -403,8 +409,10 @@ mkvioqueue(VIODev *d, int sz, void (*fn)(VIOQueue*))
 
 	assert(sz > 0 && sz <= 32768 && (sz & sz - 1) == 0 && fn != nil && d->nqu < d->allocqu);
 	q = d->qu + d->nqu++;
-	q->Rendez.l = q;
-	q->livebufrend.l = q;
+	qlockinit(&q->l);
+	rendezinit(&q->r);
+	q->r.l = &q->l;
+	q->livebufrend.l = &q->l;
 	q->size = sz;
 	q->d = d;
 	q->notify = fn;
@@ -459,7 +467,7 @@ vionetrproc(void *vp)
 	uchar rxhead[10];
 	uchar rxbuf[1600];
 	int rc;
-	
+
 	threadsetname("vionetrproc");
 	v = vp;
 	q = &v->qu[0];
@@ -501,7 +509,7 @@ vionetwproc(void *vp)
 	uchar txbuf[1610];
 	int rc, len;
 	uvlong ns;
-	
+
 	threadsetname("vionetwproc");
 	v = vp;
 	q = &v->qu[1];
@@ -574,7 +582,7 @@ vionettables(VIODev *d, VIOBuf *b)
 	u8int mac[6];
 	u64int bloom[2];
 	int i, l;
-	
+
 	bloom[0] = 0;
 	bloom[1] = 0;
 	for(i = 0; i < 2; i++){
@@ -673,7 +681,7 @@ mkvionet(char *net)
 	}
 	if((flags & VNETFILE) != 0){
 		flags &= ~VNETFILE;
-		fd = open(net, ORDWR);
+		fd = open(net, O_RDWR);
 		if(fd < 0) return -1;
 	}else{
 		fd = dial(netmkaddr("-1", net, nil), nil, nil, &cfd);
@@ -683,7 +691,7 @@ mkvionet(char *net)
 			write(cfd, "bridge", 6);
 		}
 	}
-	
+
 	d = mkviodev(0x1000, 0x020000, 1, 3);
 	mkvioqueue(d, 1024, viowakeup);
 	mkvioqueue(d, 1024, viowakeup);
@@ -738,7 +746,7 @@ vioblkproc(void *vp)
 	char buf[8192];
 	uvlong addr;
 	int rc, n, m;
-	
+
 	threadsetname("vioblkproc");
 	v = vp;
 	q = &v->qu[0];
@@ -802,7 +810,7 @@ mkvioblk(char *fn)
 {
 	int fd;
 	VIODev *d;
-	
+
 	fd = open(fn, ORDWR);
 	if(fd < 0) return -1;
 	d = mkviodev(0x1001, 0x018000, 2, 1);
